@@ -25,7 +25,7 @@ code in about a second, with its state kept.
 zapr needs a Mac with Apple silicon and Xcode 16 or later.
 
 ```sh
-git clone https://github.com/fveiraswww/zapr
+git clone https://github.com/gravl-ai/zapr
 cd zapr
 ./Scripts/install.sh        # builds zapr and copies it to ~/.local/bin
 ```

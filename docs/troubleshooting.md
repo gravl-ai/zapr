@@ -82,7 +82,7 @@ zapr relaunches the app from a clean link by itself. If it keeps happening, quit
 ### After an Xcode update
 
 Run `zapr doctor`. If it cannot read the build plan, the new Xcode changed the plan's format.
-Please [open an issue](https://github.com/fveiraswww/zapr/issues) with the output of
+Please [open an issue](https://github.com/gravl-ai/zapr/issues) with the output of
 `zapr doctor` and `xcodebuild -version`.
 
 ## Reporting a problem

@@ -13,7 +13,7 @@ The app needs no package, no linker flag and no change to its project.
 ## 1. Install zapr
 
 ```sh
-git clone https://github.com/fveiraswww/zapr
+git clone https://github.com/gravl-ai/zapr
 cd zapr
 ./Scripts/install.sh        # builds a release binary and copies it to ~/.local/bin
 ```
