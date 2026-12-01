@@ -1,0 +1,10 @@
+.build/
+.swiftpm/
+.DS_Store
+*.xcodeproj
+xcuserdata/
+# The demo app's own DerivedData, made by the end-to-end tests.
+Examples/Demo/.derived/
+# The binary of the npm package, made by Scripts/build-npm.sh.
+bin/zapr-darwin
+*.tgz

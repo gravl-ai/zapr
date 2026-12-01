@@ -1,0 +1,28 @@
+{
+  "name": "zapr",
+  "version": "0.1.0",
+  "description": "Fast refresh for Swift apps in the iOS Simulator: save a file, and the running app gets the new code in about a second.",
+  "keywords": [
+    "swift",
+    "ios",
+    "simulator",
+    "hot-reload",
+    "fast-refresh",
+    "xcode",
+    "uikit",
+    "swiftui"
+  ],
+  "license": "Apache-2.0",
+  "bin": {
+    "zapr": "bin/zapr.js"
+  },
+  "files": [
+    "bin"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "prepack": "./Scripts/build-npm.sh"
+  }
+}
