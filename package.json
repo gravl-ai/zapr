@@ -1,6 +1,6 @@
 {
   "name": "@gravl/zapr",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Fast refresh for Swift apps in the iOS Simulator: save a file, and the running app gets the new code in about a second.",
   "keywords": [
     "swift",

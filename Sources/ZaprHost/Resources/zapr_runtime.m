@@ -379,7 +379,6 @@ typedef struct zapr_island_block {
 typedef struct {
     uintptr_t from;
     uint64_t *slot;
-    BOOL inCode; // the slot is inside the old function, on a code page: change it with zapr_write_code
 } zapr_redirect;
 
 static zapr_island_block *g_islandBlocks;
@@ -388,6 +387,8 @@ static uint32_t g_redirectCount, g_redirectCapacity;
 static uint32_t g_inPlaceCount; // redirects of the current patch written into the old function, for the log
 
 #define ZAPR_BRANCH_REACH ((uintptr_t)120 << 20)
+// adrp reaches 4 GB either way; a margin keeps clear of the edge.
+#define ZAPR_PAGE_REACH (((uintptr_t)4 << 30) - ((uintptr_t)64 << 20))
 
 static zapr_redirect *zapr_find_redirect(uintptr_t from) {
     if (!g_redirectCapacity) return NULL;
@@ -400,7 +401,7 @@ static zapr_redirect *zapr_find_redirect(uintptr_t from) {
     return NULL;
 }
 
-static void zapr_insert_redirect(uintptr_t from, uint64_t *literal, BOOL inCode) {
+static void zapr_insert_redirect(uintptr_t from, uint64_t *literal) {
     if ((g_redirectCount + 1) * 2 > g_redirectCapacity) {
         uint32_t oldCapacity = g_redirectCapacity;
         zapr_redirect *old = g_redirects;
@@ -408,27 +409,27 @@ static void zapr_insert_redirect(uintptr_t from, uint64_t *literal, BOOL inCode)
         g_redirects = calloc(g_redirectCapacity, sizeof(zapr_redirect));
         g_redirectCount = 0;
         for (uint32_t i = 0; i < oldCapacity; i++) {
-            if (old[i].from) zapr_insert_redirect(old[i].from, old[i].slot, old[i].inCode);
+            if (old[i].from) zapr_insert_redirect(old[i].from, old[i].slot);
         }
         free(old);
     }
     uint32_t mask = g_redirectCapacity - 1;
     uint32_t slot = (uint32_t)((from >> 2) * 2654435761u) & mask;
     while (g_redirects[slot].from) slot = (slot + 1) & mask;
-    g_redirects[slot] = (zapr_redirect){from, literal, inCode};
+    g_redirects[slot] = (zapr_redirect){from, literal};
     g_redirectCount++;
 }
 
-static BOOL zapr_within_reach(uintptr_t a, uintptr_t b) {
-    return (a > b ? a - b : b - a) < ZAPR_BRANCH_REACH;
+static BOOL zapr_within(uintptr_t a, uintptr_t b, uintptr_t reach) {
+    return (a > b ? a - b : b - a) < reach;
 }
 
-/// Allocates a block in free address space within branch reach of `near`.
-static zapr_island_block *zapr_allocate_island_block(uintptr_t near) {
+/// Allocates a block in free address space within `reach` of `near`.
+static zapr_island_block *zapr_allocate_island_block(uintptr_t near, uintptr_t reach) {
     vm_size_t pageSize = vm_page_size;
     vm_size_t blockSize = pageSize * 2;
-    uintptr_t low = near > ZAPR_BRANCH_REACH ? near - ZAPR_BRANCH_REACH : pageSize;
-    uintptr_t high = near + ZAPR_BRANCH_REACH;
+    uintptr_t low = near > reach ? near - reach : pageSize;
+    uintptr_t high = near + reach;
     low = (low + pageSize - 1) & ~(pageSize - 1);
     vm_address_t cursor = low;
     while (cursor < high) {
@@ -470,6 +471,28 @@ static zapr_island_block *zapr_allocate_island_block(uintptr_t near) {
         cursor = regionStart + regionSize;
     }
     return NULL;
+}
+
+/// A block with a free island within `reach` of `from`, allocated when there is none. With
+/// `fresh`, only a block whose first island is free: its address is the start of a page.
+static zapr_island_block *zapr_island_block_near(uintptr_t from, uintptr_t reach, BOOL fresh) {
+    for (zapr_island_block *block = g_islandBlocks; block; block = block->next) {
+        if (fresh ? block->used != 0 : block->used == block->capacity) continue;
+        uintptr_t island = block->code + block->used * 8;
+        if (zapr_within(island, from, reach) && zapr_within(island + vm_page_size, from, reach)) return block;
+    }
+    zapr_island_block *block = zapr_allocate_island_block(from, reach);
+    if (!block) return NULL;
+    return zapr_within(block->code, from, reach) && zapr_within(block->code + 2 * vm_page_size, from, reach) ? block : NULL;
+}
+
+/// Takes the next island of `block` and points it at `to`. Returns the island's address.
+static uintptr_t zapr_take_island(zapr_island_block *block, uintptr_t from, uintptr_t to) {
+    uint32_t index = block->used++;
+    uint64_t *literal = (uint64_t *)(block->code + vm_page_size + index * 8);
+    *literal = (uint64_t)to;
+    zapr_insert_redirect(from, literal);
+    return block->code + index * 8;
 }
 
 static void zapr_append_write(zapr_write **writes, size_t *writeCount, size_t *writeCapacity, uintptr_t address, uint32_t value) {
@@ -538,55 +561,73 @@ static uintptr_t zapr_branch_target(uint32_t instruction, uintptr_t pc) {
     return (uintptr_t)((int64_t)pc + offset);
 }
 
-/// Makes `from` jump to `to` with the jump written into the old function itself, for a function
-/// that no island can reach:
-///
-///     ldr x16, literal ; br x16 ; [nop] ; literal: .quad to
-///
-/// The nop keeps the literal 8-byte aligned. This overwrites the first 16 or 20 bytes of the old
-/// function, so it is refused when another thread could ever be inside them: when the function
-/// is shorter, when the bytes span two pages (each page changes in one step, not both together),
-/// when one of the replaced instructions is a call (its return address would land inside), and
-/// when the function branches back into them.
-static BOOL zapr_redirect_in_place(uintptr_t from, uintptr_t to, zapr_write **writes, size_t *writeCount, size_t *writeCapacity) {
+/// How many bytes at the start of the function at `from` may be replaced: 0 when the function is
+/// unknown, else up to `wanted`, less when a thread could be inside the bytes after that:
+/// a call among them (its return address is the next one), or a branch of the function into
+/// them. The bytes must also be on one page, because each page changes in one step.
+static uintptr_t zapr_replaceable_bytes(uintptr_t from, uintptr_t wanted) {
     zapr_image *image = NULL;
     for (size_t i = 0; i < g_imageCount; i++) {
         if (from >= g_images[i]->textStart && from < g_images[i]->textEnd) { image = g_images[i]; break; }
     }
-    if (!image || (from & 3)) return NO;
+    if (!image || (from & 3)) return 0;
     uintptr_t end = zapr_function_end(image, from);
-    uintptr_t literalOffset = (from & 7) ? 12 : 8;
-    uintptr_t length = literalOffset + 8;
-    if (!end || end < from + length) return NO;
-    vm_size_t pageSize = vm_page_size;
-    if ((from & ~(pageSize - 1)) != ((from + length - 1) & ~(pageSize - 1))) return NO;
+    if (!end) return 0;
+    uintptr_t length = wanted;
+    if (end - from < length) length = end - from;
+    uintptr_t pageEnd = (from & ~((uintptr_t)vm_page_size - 1)) + vm_page_size;
+    if (pageEnd - from < length) length = pageEnd - from;
     for (uintptr_t pc = from; pc < end; pc += 4) {
         uint32_t instruction = *(const uint32_t *)pc;
         BOOL call = (instruction & 0xfc000000u) == 0x94000000u || (instruction & 0xfffffc1fu) == 0xd63f0000u; // bl, blr
-        if (call && pc + 4 < from + length) return NO;
+        if (call && pc + 4 - from < length) length = pc + 4 - from;
         uintptr_t target = zapr_branch_target(instruction, pc);
-        if (target > from && target < from + length) return NO;
+        if (target > from && target - from < length) length = target - from;
     }
-    zapr_append_write(writes, writeCount, writeCapacity, from, 0x58000000u | ((uint32_t)(literalOffset / 4) << 5) | 16u); // ldr x16, literal
-    zapr_append_write(writes, writeCount, writeCapacity, from + 4, 0xd61f0200u); // br x16
-    if (literalOffset == 12) zapr_append_write(writes, writeCount, writeCapacity, from + 8, 0xd503201fu); // nop
-    zapr_append_write(writes, writeCount, writeCapacity, from + literalOffset, (uint32_t)to);
-    zapr_append_write(writes, writeCount, writeCapacity, from + literalOffset + 4, (uint32_t)((uint64_t)to >> 32));
-    zapr_insert_redirect(from, (uint64_t *)(from + literalOffset), YES);
+    return length;
+}
+
+/// adrp x16 of the 4 KB page that holds `target`, for an instruction at `pc`.
+static uint32_t zapr_adrp_x16(uintptr_t pc, uintptr_t target) {
+    int64_t pages = ((int64_t)(target & ~(uintptr_t)0xfff) - (int64_t)(pc & ~(uintptr_t)0xfff)) >> 12;
+    return 0x90000000u | (((uint32_t)pages & 3u) << 29) | ((((uint32_t)pages >> 2) & 0x7ffffu) << 5) | 16u;
+}
+
+/// Makes `from` jump to `to` with a jump written into the old function itself, for a function
+/// that no island can reach with `b`. The jump goes through an island's address slot, which an
+/// adrp reaches within 4 GB:
+///
+///     adrp x16, slot@page ; ldr x16, [x16, slot@pageoff] ; br x16      (12 bytes)
+///
+/// A function with only 8 replaceable bytes gets `adrp x16, island ; br x16` instead, to an
+/// island that starts a page. Fewer bytes than that: refused.
+static BOOL zapr_redirect_in_place(uintptr_t from, uintptr_t to, zapr_write **writes, size_t *writeCount, size_t *writeCapacity) {
+    uintptr_t length = zapr_replaceable_bytes(from, 12);
+    if (length >= 12) {
+        zapr_island_block *block = zapr_island_block_near(from, ZAPR_PAGE_REACH, NO);
+        if (!block) return NO;
+        zapr_take_island(block, from, to);
+        uintptr_t slot = block->code + vm_page_size + (block->used - 1) * 8;
+        zapr_append_write(writes, writeCount, writeCapacity, from, zapr_adrp_x16(from, slot));
+        zapr_append_write(writes, writeCount, writeCapacity, from + 4, 0xf9400000u | ((uint32_t)((slot & 0xfff) / 8) << 10) | (16u << 5) | 16u); // ldr x16, [x16, #off]
+        zapr_append_write(writes, writeCount, writeCapacity, from + 8, 0xd61f0200u); // br x16
+    } else if (length >= 8) {
+        zapr_island_block *block = zapr_island_block_near(from, ZAPR_PAGE_REACH, YES);
+        if (!block) return NO;
+        uintptr_t island = zapr_take_island(block, from, to);
+        zapr_append_write(writes, writeCount, writeCapacity, from, zapr_adrp_x16(from, island));
+        zapr_append_write(writes, writeCount, writeCapacity, from + 4, 0xd61f0200u); // br x16
+    } else {
+        return NO;
+    }
     g_inPlaceCount++;
     return YES;
 }
 
-/// Makes `from` jump to `to`. The first redirect of a function adds a write to `writes`.
+/// Makes `from` jump to `to`. The first redirect of a function adds writes to `writes`; later
+/// ones change the island's address slot.
 static BOOL zapr_redirect_function(uintptr_t from, uintptr_t to, zapr_write **writes, size_t *writeCount, size_t *writeCapacity) {
     zapr_redirect *existing = zapr_find_redirect(from);
-    if (existing && existing->inCode) {
-        // One page changes in one step, so no thread sees half of the new address.
-        uintptr_t slot = (uintptr_t)existing->slot;
-        zapr_append_write(writes, writeCount, writeCapacity, slot, (uint32_t)to);
-        zapr_append_write(writes, writeCount, writeCapacity, slot + 4, (uint32_t)((uint64_t)to >> 32));
-        return YES;
-    }
     if (existing) {
         __atomic_store_n(existing->slot, (uint64_t)to, __ATOMIC_SEQ_CST);
         return YES;
@@ -596,25 +637,11 @@ static BOOL zapr_redirect_function(uintptr_t from, uintptr_t to, zapr_write **wr
     static int preferInPlace = -1;
     if (preferInPlace < 0) preferInPlace = getenv("ZAPR_IN_PLACE_JUMPS") != NULL;
     if (preferInPlace && zapr_redirect_in_place(from, to, writes, writeCount, writeCapacity)) return YES;
-    zapr_island_block *block = g_islandBlocks;
-    while (block && !(block->used < block->capacity && zapr_within_reach(block->code + block->used * 8, from))) {
-        block = block->next;
-    }
-    if (!block) block = zapr_allocate_island_block(from);
-    if (!block || !zapr_within_reach(block->code + block->used * 8, from)) {
-        return zapr_redirect_in_place(from, to, writes, writeCount, writeCapacity);
-    }
-    uint32_t index = block->used++;
-    uintptr_t island = block->code + index * 8;
-    uint64_t *literal = (uint64_t *)(block->code + vm_page_size + index * 8);
-    *literal = (uint64_t)to;
-    zapr_insert_redirect(from, literal, NO);
-    if (*writeCount == *writeCapacity) {
-        *writeCapacity = *writeCapacity ? *writeCapacity * 2 : 256;
-        *writes = realloc(*writes, *writeCapacity * sizeof(zapr_write));
-    }
+    zapr_island_block *block = zapr_island_block_near(from, ZAPR_BRANCH_REACH, NO);
+    if (!block) return zapr_redirect_in_place(from, to, writes, writeCount, writeCapacity);
+    uintptr_t island = zapr_take_island(block, from, to);
     int64_t delta = (int64_t)island - (int64_t)from;
-    (*writes)[(*writeCount)++] = (zapr_write){from, 0x14000000u | ((uint32_t)(delta >> 2) & 0x03ffffffu)}; // b island
+    zapr_append_write(writes, writeCount, writeCapacity, from, 0x14000000u | ((uint32_t)(delta >> 2) & 0x03ffffffu)); // b island
     return YES;
 }
 

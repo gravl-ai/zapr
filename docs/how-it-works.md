@@ -123,12 +123,13 @@ to an "island" that the runtime puts near the old function: two instructions tha
 changes.
 
 In a large app, the free memory nearest to a function can be more than 128 MB away: the app's
-own code fills the space around it. Then the runtime writes the jump into the old function
-itself, in its first 16 bytes: a load of the 64-bit address that follows, and a branch to it.
-It does so only when no thread can be inside those bytes: the function is long enough, the
-bytes are on one page, none of them is a call that a thread could return to, and no branch in
-the function leads into them. When neither way works for a function, the runtime changes
-nothing and zapr relaunches the app.
+own code fills the space around it. Then the runtime writes a longer jump into the old function
+itself, which reaches 4 GB: `adrp`, `ldr` and `br` (12 bytes) load the new address from an
+island's slot and jump to it. A function with only 8 bytes to spare gets `adrp` and `br` to an
+island that starts a page. The runtime replaces those bytes only when no thread can be inside
+them: they are on one page, none of them is a call that a thread could return to, and no branch
+in the function leads into them. When no way works for a function, the runtime changes nothing
+and zapr relaunches the app.
 
 Code pages are read-only and other threads may be running them. The runtime never makes a page
 writable in place. It copies the page, changes the copy, and maps the copy over the original in

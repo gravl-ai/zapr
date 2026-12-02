@@ -1,7 +1,7 @@
 import Foundation
 import ZaprHost
 
-let version = "0.1.1"
+let version = "0.1.2"
 
 let usage = """
 zapr \(version): fast refresh for Swift apps in the iOS Simulator
