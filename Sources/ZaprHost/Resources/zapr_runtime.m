@@ -96,6 +96,12 @@ typedef struct zapr_image {
     uint32_t *table;
     uint32_t tableMask;
     BOOL indexed;
+    // LC_FUNCTION_STARTS, decoded on first use into `functions`: where each function begins.
+    const uint8_t *functionStartsData;
+    uint32_t functionStartsSize;
+    uintptr_t *functions;
+    uint32_t functionCount;
+    BOOL functionsDecoded;
 } zapr_image;
 
 static zapr_image **g_images;
@@ -117,6 +123,7 @@ static BOOL zapr_parse_image(zapr_image *image) {
     if (header->magic != MH_MAGIC_64) return NO;
     const struct load_command *command = (const struct load_command *)(header + 1);
     const struct symtab_command *symtab = NULL;
+    const struct linkedit_data_command *functionStarts = NULL;
     uint64_t linkeditAddress = 0, linkeditOffset = 0;
     BOOL hasLinkedit = NO;
     uint8_t ordinal = 0;
@@ -163,6 +170,8 @@ static BOOL zapr_parse_image(zapr_image *image) {
             }
         } else if (command->cmd == LC_SYMTAB) {
             symtab = (const struct symtab_command *)command;
+        } else if (command->cmd == LC_FUNCTION_STARTS) {
+            functionStarts = (const struct linkedit_data_command *)command;
         }
         command = (const struct load_command *)((const char *)command + command->cmdsize);
     }
@@ -172,6 +181,11 @@ static BOOL zapr_parse_image(zapr_image *image) {
         image->nlistCount = symtab->nsyms;
         image->strings = (const char *)(base + symtab->stroff);
         image->stringsSize = symtab->strsize;
+    }
+    if (functionStarts && hasLinkedit) {
+        uintptr_t base = (uintptr_t)image->slide + (uintptr_t)linkeditAddress - (uintptr_t)linkeditOffset;
+        image->functionStartsData = (const uint8_t *)(base + functionStarts->dataoff);
+        image->functionStartsSize = functionStarts->datasize;
     }
     return image->textStart != 0;
 }
@@ -365,11 +379,13 @@ typedef struct zapr_island_block {
 typedef struct {
     uintptr_t from;
     uint64_t *slot;
+    BOOL inCode; // the slot is inside the old function, on a code page: change it with zapr_write_code
 } zapr_redirect;
 
 static zapr_island_block *g_islandBlocks;
 static zapr_redirect *g_redirects;
 static uint32_t g_redirectCount, g_redirectCapacity;
+static uint32_t g_inPlaceCount; // redirects of the current patch written into the old function, for the log
 
 #define ZAPR_BRANCH_REACH ((uintptr_t)120 << 20)
 
@@ -384,7 +400,7 @@ static zapr_redirect *zapr_find_redirect(uintptr_t from) {
     return NULL;
 }
 
-static void zapr_insert_redirect(uintptr_t from, uint64_t *literal) {
+static void zapr_insert_redirect(uintptr_t from, uint64_t *literal, BOOL inCode) {
     if ((g_redirectCount + 1) * 2 > g_redirectCapacity) {
         uint32_t oldCapacity = g_redirectCapacity;
         zapr_redirect *old = g_redirects;
@@ -392,14 +408,14 @@ static void zapr_insert_redirect(uintptr_t from, uint64_t *literal) {
         g_redirects = calloc(g_redirectCapacity, sizeof(zapr_redirect));
         g_redirectCount = 0;
         for (uint32_t i = 0; i < oldCapacity; i++) {
-            if (old[i].from) zapr_insert_redirect(old[i].from, old[i].slot);
+            if (old[i].from) zapr_insert_redirect(old[i].from, old[i].slot, old[i].inCode);
         }
         free(old);
     }
     uint32_t mask = g_redirectCapacity - 1;
     uint32_t slot = (uint32_t)((from >> 2) * 2654435761u) & mask;
     while (g_redirects[slot].from) slot = (slot + 1) & mask;
-    g_redirects[slot] = (zapr_redirect){from, literal};
+    g_redirects[slot] = (zapr_redirect){from, literal, inCode};
     g_redirectCount++;
 }
 
@@ -456,24 +472,143 @@ static zapr_island_block *zapr_allocate_island_block(uintptr_t near) {
     return NULL;
 }
 
+static void zapr_append_write(zapr_write **writes, size_t *writeCount, size_t *writeCapacity, uintptr_t address, uint32_t value) {
+    if (*writeCount == *writeCapacity) {
+        *writeCapacity = *writeCapacity ? *writeCapacity * 2 : 256;
+        *writes = realloc(*writes, *writeCapacity * sizeof(zapr_write));
+    }
+    (*writes)[(*writeCount)++] = (zapr_write){address, value};
+}
+
+static int zapr_compare_addresses(const void *a, const void *b) {
+    uintptr_t x = *(const uintptr_t *)a, y = *(const uintptr_t *)b;
+    return x < y ? -1 : (x > y ? 1 : 0);
+}
+
+/// Where the function that starts at `start` ends, from the image's LC_FUNCTION_STARTS, or 0
+/// when `start` is not the start of a function there.
+static uintptr_t zapr_function_end(zapr_image *image, uintptr_t start) {
+    if (!image->functionsDecoded) {
+        image->functionsDecoded = YES;
+        const uint8_t *p = image->functionStartsData, *end = p + image->functionStartsSize;
+        uint32_t capacity = 0;
+        // The first offset counts from the start of __TEXT, which is the Mach-O header.
+        uintptr_t address = (uintptr_t)image->header;
+        while (p && p < end) {
+            uint64_t delta = 0;
+            int shift = 0;
+            uint8_t byte;
+            do {
+                byte = *p++;
+                delta |= (uint64_t)(byte & 0x7f) << shift;
+                shift += 7;
+            } while ((byte & 0x80) && p < end && shift < 64);
+            if (!delta) break;
+            address += (uintptr_t)delta;
+            if (image->functionCount == capacity) {
+                capacity = capacity ? capacity * 2 : 4096;
+                image->functions = realloc(image->functions, capacity * sizeof(uintptr_t));
+            }
+            image->functions[image->functionCount++] = address;
+        }
+        if (image->functionCount) qsort(image->functions, image->functionCount, sizeof(uintptr_t), zapr_compare_addresses);
+    }
+    uint32_t low = 0, high = image->functionCount;
+    while (low < high) {
+        uint32_t middle = low + (high - low) / 2;
+        if (image->functions[middle] < start) low = middle + 1; else high = middle;
+    }
+    if (low == image->functionCount || image->functions[low] != start) return 0;
+    uintptr_t next = low + 1 < image->functionCount ? image->functions[low + 1] : image->textEnd;
+    return next < image->textEnd ? next : image->textEnd;
+}
+
+/// The target of a direct branch at `pc` (b, bl, b.cond, cbz, cbnz, tbz, tbnz), or 0.
+static uintptr_t zapr_branch_target(uint32_t instruction, uintptr_t pc) {
+    int64_t offset;
+    if ((instruction & 0x7c000000u) == 0x14000000u) { // b, bl
+        offset = (int64_t)((int32_t)(instruction << 6) >> 6) * 4;
+    } else if ((instruction & 0xff000010u) == 0x54000000u || (instruction & 0x7e000000u) == 0x34000000u) { // b.cond, cbz, cbnz
+        offset = (int64_t)((int32_t)((instruction >> 5) << 13) >> 13) * 4;
+    } else if ((instruction & 0x7e000000u) == 0x36000000u) { // tbz, tbnz
+        offset = (int64_t)((int32_t)((instruction >> 5) << 18) >> 18) * 4;
+    } else {
+        return 0;
+    }
+    return (uintptr_t)((int64_t)pc + offset);
+}
+
+/// Makes `from` jump to `to` with the jump written into the old function itself, for a function
+/// that no island can reach:
+///
+///     ldr x16, literal ; br x16 ; [nop] ; literal: .quad to
+///
+/// The nop keeps the literal 8-byte aligned. This overwrites the first 16 or 20 bytes of the old
+/// function, so it is refused when another thread could ever be inside them: when the function
+/// is shorter, when the bytes span two pages (each page changes in one step, not both together),
+/// when one of the replaced instructions is a call (its return address would land inside), and
+/// when the function branches back into them.
+static BOOL zapr_redirect_in_place(uintptr_t from, uintptr_t to, zapr_write **writes, size_t *writeCount, size_t *writeCapacity) {
+    zapr_image *image = NULL;
+    for (size_t i = 0; i < g_imageCount; i++) {
+        if (from >= g_images[i]->textStart && from < g_images[i]->textEnd) { image = g_images[i]; break; }
+    }
+    if (!image || (from & 3)) return NO;
+    uintptr_t end = zapr_function_end(image, from);
+    uintptr_t literalOffset = (from & 7) ? 12 : 8;
+    uintptr_t length = literalOffset + 8;
+    if (!end || end < from + length) return NO;
+    vm_size_t pageSize = vm_page_size;
+    if ((from & ~(pageSize - 1)) != ((from + length - 1) & ~(pageSize - 1))) return NO;
+    for (uintptr_t pc = from; pc < end; pc += 4) {
+        uint32_t instruction = *(const uint32_t *)pc;
+        BOOL call = (instruction & 0xfc000000u) == 0x94000000u || (instruction & 0xfffffc1fu) == 0xd63f0000u; // bl, blr
+        if (call && pc + 4 < from + length) return NO;
+        uintptr_t target = zapr_branch_target(instruction, pc);
+        if (target > from && target < from + length) return NO;
+    }
+    zapr_append_write(writes, writeCount, writeCapacity, from, 0x58000000u | ((uint32_t)(literalOffset / 4) << 5) | 16u); // ldr x16, literal
+    zapr_append_write(writes, writeCount, writeCapacity, from + 4, 0xd61f0200u); // br x16
+    if (literalOffset == 12) zapr_append_write(writes, writeCount, writeCapacity, from + 8, 0xd503201fu); // nop
+    zapr_append_write(writes, writeCount, writeCapacity, from + literalOffset, (uint32_t)to);
+    zapr_append_write(writes, writeCount, writeCapacity, from + literalOffset + 4, (uint32_t)((uint64_t)to >> 32));
+    zapr_insert_redirect(from, (uint64_t *)(from + literalOffset), YES);
+    g_inPlaceCount++;
+    return YES;
+}
+
 /// Makes `from` jump to `to`. The first redirect of a function adds a write to `writes`.
 static BOOL zapr_redirect_function(uintptr_t from, uintptr_t to, zapr_write **writes, size_t *writeCount, size_t *writeCapacity) {
     zapr_redirect *existing = zapr_find_redirect(from);
+    if (existing && existing->inCode) {
+        // One page changes in one step, so no thread sees half of the new address.
+        uintptr_t slot = (uintptr_t)existing->slot;
+        zapr_append_write(writes, writeCount, writeCapacity, slot, (uint32_t)to);
+        zapr_append_write(writes, writeCount, writeCapacity, slot + 4, (uint32_t)((uint64_t)to >> 32));
+        return YES;
+    }
     if (existing) {
         __atomic_store_n(existing->slot, (uint64_t)to, __ATOMIC_SEQ_CST);
         return YES;
     }
+    // ZAPR_IN_PLACE_JUMPS=1 prefers jumps in the old function, so that the tests cover them on
+    // an app small enough for islands.
+    static int preferInPlace = -1;
+    if (preferInPlace < 0) preferInPlace = getenv("ZAPR_IN_PLACE_JUMPS") != NULL;
+    if (preferInPlace && zapr_redirect_in_place(from, to, writes, writeCount, writeCapacity)) return YES;
     zapr_island_block *block = g_islandBlocks;
     while (block && !(block->used < block->capacity && zapr_within_reach(block->code + block->used * 8, from))) {
         block = block->next;
     }
     if (!block) block = zapr_allocate_island_block(from);
-    if (!block || !zapr_within_reach(block->code + block->used * 8, from)) return NO;
+    if (!block || !zapr_within_reach(block->code + block->used * 8, from)) {
+        return zapr_redirect_in_place(from, to, writes, writeCount, writeCapacity);
+    }
     uint32_t index = block->used++;
     uintptr_t island = block->code + index * 8;
     uint64_t *literal = (uint64_t *)(block->code + vm_page_size + index * 8);
     *literal = (uint64_t)to;
-    zapr_insert_redirect(from, literal);
+    zapr_insert_redirect(from, literal, NO);
     if (*writeCount == *writeCapacity) {
         *writeCapacity = *writeCapacity ? *writeCapacity * 2 : 256;
         *writes = realloc(*writes, *writeCapacity * sizeof(zapr_write));
@@ -1108,13 +1243,18 @@ static NSDictionary *zapr_apply_patch(NSString *path) {
         }
         failed += misses;
     }
+    if (failed) {
+        // Nothing is written: the app keeps running the code it had.
+        free(writes);
+        g_inPlaceCount = 0;
+        return zapr_failure(@"internal", @[[NSString stringWithFormat:@"%lu functions are out of branch reach", (unsigned long)failed]]);
+    }
     NSString *writeError = nil;
     BOOL wrote = zapr_write_code(writes, writeCount, &writeError);
     free(writes);
     if (!wrote) return zapr_failure(@"internal", @[writeError ?: @"could not write to the app's code"]);
-    if (failed) {
-        return zapr_failure(@"internal", @[[NSString stringWithFormat:@"%lu functions are out of branch reach", (unsigned long)failed]]);
-    }
+    if (g_inPlaceCount) zapr_log(@"%u functions jump to their new code from inside the old one", g_inPlaceCount);
+    g_inPlaceCount = 0;
 
     // Types that are new in this patch become the identity later patches are compared with.
     zapr_register_image_types(patch, NO);

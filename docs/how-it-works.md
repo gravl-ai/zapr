@@ -122,6 +122,14 @@ to an "island" that the runtime puts near the old function: two instructions tha
 64-bit address kept beside them. When the same function is reloaded again, only that address
 changes.
 
+In a large app, the free memory nearest to a function can be more than 128 MB away: the app's
+own code fills the space around it. Then the runtime writes the jump into the old function
+itself, in its first 16 bytes: a load of the 64-bit address that follows, and a branch to it.
+It does so only when no thread can be inside those bytes: the function is long enough, the
+bytes are on one page, none of them is a call that a thread could return to, and no branch in
+the function leads into them. When neither way works for a function, the runtime changes
+nothing and zapr relaunches the app.
+
 Code pages are read-only and other threads may be running them. The runtime never makes a page
 writable in place. It copies the page, changes the copy, and maps the copy over the original in
 one step (`vm_remap`). The iOS Simulator allows this. A device does not, which is why zapr

@@ -117,7 +117,14 @@ public final class Session: @unchecked Sendable {
         try loadBuild()
         connection = try AppConnection(
             session: identifier,
-            onMessage: { [mailbox] message in mailbox.post(message) },
+            onMessage: { [mailbox, console] message in
+                // With --verbose, the runtime says what it does inside the app.
+                if message["t"] as? String == "log", let text = message["m"] as? String {
+                    console.debug("runtime: \(text)")
+                    return
+                }
+                mailbox.post(message)
+            },
             onDisconnect: {}
         )
         catchUp()
