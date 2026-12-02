@@ -80,9 +80,10 @@ change you made. A case that also fails on the demo app is the quickest to fix.
 
 ## Releasing
 
-Set the same version in `package.json` and in `Sources/zapr/main.swift`.
-`Scripts/build-npm.sh` builds one binary for Apple silicon and Intel Macs into `bin/`, and
-`npm pack` runs it and makes the package as a file, to try before a release.
+Set the same version in `package.json` and in `Sources/zapr/main.swift`, then run
+`npm publish`. It runs `Scripts/build-npm.sh` first, which builds one binary for Apple silicon
+and Intel Macs into `bin/` and stops when the two versions differ. `npm pack` makes the same
+package as a file, to try before a release.
 
 ## License
 

@@ -1,5 +1,5 @@
 {
-  "name": "zapr",
+  "name": "@gravl/zapr",
   "version": "0.1.0",
   "description": "Fast refresh for Swift apps in the iOS Simulator: save a file, and the running app gets the new code in about a second.",
   "keywords": [
@@ -13,16 +13,28 @@
     "swiftui"
   ],
   "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/gravl-ai/zapr.git"
+  },
+  "homepage": "https://github.com/gravl-ai/zapr#readme",
+  "bugs": {
+    "url": "https://github.com/gravl-ai/zapr/issues"
+  },
   "bin": {
     "zapr": "bin/zapr.js"
   },
   "files": [
-    "bin"
+    "bin",
+    "docs"
   ],
   "engines": {
     "node": ">=18"
   },
   "scripts": {
     "prepack": "./Scripts/build-npm.sh"
+  },
+  "publishConfig": {
+    "access": "public"
   }
 }

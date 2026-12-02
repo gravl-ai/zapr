@@ -12,6 +12,25 @@ The app needs no package, no linker flag and no change to its project.
 
 ## 1. Install zapr
 
+With npm, for every project on your Mac:
+
+```sh
+npm install -g @gravl/zapr
+```
+
+Or as a development dependency of one project, so that everyone who works on it gets the same
+version. Run it with `npx zapr run`, or from a script in `package.json`:
+
+```sh
+npm install --save-dev @gravl/zapr     # or: yarn add --dev @gravl/zapr, pnpm add --save-dev @gravl/zapr
+```
+
+The package holds a prebuilt binary for Apple silicon and Intel Macs, and it has no
+dependencies. It also installs on other systems, so it does not break `npm install` on a Linux
+CI machine. There the `zapr` command only says that it needs macOS.
+
+### From source, without Node
+
 ```sh
 git clone https://github.com/gravl-ai/zapr
 cd zapr

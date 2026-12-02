@@ -25,9 +25,7 @@ code in about a second, with its state kept.
 zapr needs a Mac with Apple silicon and Xcode 16 or later.
 
 ```sh
-git clone https://github.com/gravl-ai/zapr
-cd zapr
-./Scripts/install.sh        # builds zapr and copies it to ~/.local/bin
+npm install -g @gravl/zapr
 ```
 
 Then, in the directory that holds your `.xcodeproj` or `.xcworkspace`:
@@ -56,8 +54,8 @@ zapr MyApp is running (2.43s)
 ```
 
 `zapr doctor` checks that zapr can work with your project and prints what it found. The
-[quickstart](./docs/quickstart.md) takes each step in turn, and ends on the demo app in
-[`Examples/Demo`](./Examples/Demo).
+[quickstart](./docs/quickstart.md) takes each step in turn, with the other ways to install:
+as a development dependency of one project, or from source without Node.
 
 ## Redraw the screen after a reload
 
