@@ -80,10 +80,14 @@ change you made. A case that also fails on the demo app is the quickest to fix.
 
 ## Releasing
 
-Set the same version in `package.json` and in `Sources/zapr/main.swift`, then run
-`npm publish`. It runs `Scripts/build-npm.sh` first, which builds one binary for Apple silicon
-and Intel Macs into `bin/` and stops when the two versions differ. `npm pack` makes the same
-package as a file, to try before a release.
+Set the new version in `package.json` and in `Sources/zapr/main.swift`, and merge it into
+`main`. The [publish workflow](./.github/workflows/publish.yml) sees a version that npm does not
+have, runs the unit tests, publishes `@gravl/zapr`, and tags the commit `v<version>`. A push
+that keeps the version publishes nothing.
+
+`npm publish` runs `Scripts/build-npm.sh` first, which builds one binary for Apple silicon and
+Intel Macs into `bin/` and stops when the two versions differ. `npm pack` makes the same
+package as a file, to try a release on your Mac before you merge it.
 
 ## License
 

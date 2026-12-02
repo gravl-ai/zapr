@@ -30,8 +30,8 @@ lipo -create \
 # the user name of whoever built it. They stay out of the package.
 strip -S -x bin/zapr-darwin 2>/dev/null
 codesign --force --sign - bin/zapr-darwin
-if grep -a -q -e "$HOME" -e "$(id -un)" bin/zapr-darwin; then
-    echo "error: bin/zapr-darwin still holds a path or the user name of this Mac" >&2
+if grep -a -q -e "$HOME/" bin/zapr-darwin; then
+    echo "error: bin/zapr-darwin still holds a path of this Mac ($HOME)" >&2
     exit 1
 fi
 

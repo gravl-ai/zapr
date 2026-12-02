@@ -1,11 +1,11 @@
-<img src="assets/icon.svg" width="64" height="64" alt="">
+<img src="https://cdn.jsdelivr.net/npm/@gravl/zapr/assets/icon.svg" width="64" height="64" alt="">
 
 # zapr
 
 Fast refresh for Swift apps in the iOS Simulator. Save a file, and the running app has the new
 code in about a second, with its state kept.
 
-**[Quickstart](./docs/quickstart.md)** · **[How it works](./docs/how-it-works.md)** · **[Contributing](./CONTRIBUTING.md)**
+**[Quickstart](https://github.com/gravl-ai/zapr/blob/main/docs/quickstart.md)** · **[How it works](https://github.com/gravl-ai/zapr/blob/main/docs/how-it-works.md)** · **[Contributing](https://github.com/gravl-ai/zapr/blob/main/CONTRIBUTING.md)** · **[npm](https://www.npmjs.com/package/@gravl/zapr)**
 
 - **Nothing to add to the app.** No package, no linker flag and no change to the project. zapr
   puts its runtime into the app when it starts it.
@@ -54,7 +54,7 @@ zapr MyApp is running (2.43s)
 ```
 
 `zapr doctor` checks that zapr can work with your project and prints what it found. The
-[quickstart](./docs/quickstart.md) takes each step in turn, with the other ways to install:
+[quickstart](https://github.com/gravl-ai/zapr/blob/main/docs/quickstart.md) takes each step in turn, with the other ways to install:
 as a development dependency of one project, or from source without Node.
 
 ## Redraw the screen after a reload
@@ -71,7 +71,7 @@ NotificationCenter.default.addObserver(forName: Notification.Name("ZaprDidPatch"
 ```
 
 zapr posts the notification on the main thread after every reload. It needs no import: the
-name is a plain string. See [Redrawing the screen](./docs/redrawing.md) for working UIKit and
+name is a plain string. See [Redrawing the screen](https://github.com/gravl-ai/zapr/blob/main/docs/redrawing.md) for working UIKit and
 SwiftUI code, and for the two traps of running `viewDidLoad` a second time.
 
 ## Hot reload, relaunch, or a build
@@ -89,7 +89,7 @@ zapr picks the fastest answer that is safe, after it has compiled the change:
 | An asset, the project file, a package, an app extension | zapr tells you. `b` builds with Xcode. |
 
 A relaunch links the app from the object files zapr already has. It does not run `xcodebuild`
-and does not install the app again. See [What each change does](./docs/changes.md) for every
+and does not install the app again. See [What each change does](https://github.com/gravl-ai/zapr/blob/main/docs/changes.md) for every
 case, and for what a reload keeps: objects, type identity, and the static variables of files
 you did not edit.
 
@@ -102,7 +102,7 @@ zapr run --no-build
 This skips `xcodebuild`. zapr takes Xcode's last build, compiles the Swift files you edited,
 added or deleted since, links and starts the app. When something else changed since that build
 (an asset, the project file, code of another target), zapr names it. See
-[Starting without a build](./docs/changes.md#starting-without-a-build).
+[Starting without a build](https://github.com/gravl-ai/zapr/blob/main/docs/changes.md#starting-without-a-build).
 
 ## Coming from InjectionIII or InjectionNext
 
@@ -110,7 +110,7 @@ zapr also posts `INJECTION_BUNDLE_NOTIFICATION`, the notification those tools po
 already redraws on it, with its own code or with the
 [Inject](https://github.com/krzysztofzablocki/Inject) package, works with zapr unchanged. The
 `-interposable` linker flag is not needed, and does no harm if you keep it. See
-[Apps set up for InjectionIII or InjectionNext](./docs/redrawing.md#apps-set-up-for-injectioniii-or-injectionnext).
+[Apps set up for InjectionIII or InjectionNext](https://github.com/gravl-ai/zapr/blob/main/docs/redrawing.md#apps-set-up-for-injectioniii-or-injectionnext).
 
 ## How fast
 
@@ -139,34 +139,34 @@ comparison. On the small demo app in this repository, a reload takes 0.3 s to 0.
    private functions, closures that already exist, vtables, protocol witness tables and
    Objective-C method tables.
 
-[How it works](./docs/how-it-works.md) explains each step, and why it is done that way.
+[How it works](https://github.com/gravl-ai/zapr/blob/main/docs/how-it-works.md) explains each step, and why it is done that way.
 
 ## Limits
 
 zapr works in the iOS Simulator on Apple silicon, on the Swift code of the app itself. Swift
 packages, app extensions and resources need a build with Xcode, and zapr says so when one
 changes. A closure that already exists keeps its old body, and a function that is running
-finishes with it. See [Limits and troubleshooting](./docs/troubleshooting.md).
+finishes with it. See [Limits and troubleshooting](https://github.com/gravl-ai/zapr/blob/main/docs/troubleshooting.md).
 
 ## Docs
 
-- **Start:** [Quickstart](./docs/quickstart.md) · [Redrawing the screen](./docs/redrawing.md)
-- **Reference:** [What each change does](./docs/changes.md) · [CLI](./docs/cli.md) · [Limits and troubleshooting](./docs/troubleshooting.md)
-- **Design:** [How it works](./docs/how-it-works.md)
+- **Start:** [Quickstart](https://github.com/gravl-ai/zapr/blob/main/docs/quickstart.md) · [Redrawing the screen](https://github.com/gravl-ai/zapr/blob/main/docs/redrawing.md)
+- **Reference:** [What each change does](https://github.com/gravl-ai/zapr/blob/main/docs/changes.md) · [CLI](https://github.com/gravl-ai/zapr/blob/main/docs/cli.md) · [Limits and troubleshooting](https://github.com/gravl-ai/zapr/blob/main/docs/troubleshooting.md)
+- **Design:** [How it works](https://github.com/gravl-ai/zapr/blob/main/docs/how-it-works.md)
 
 ## In this repo
 
 | Path | What it is |
 | --- | --- |
-| [`Sources/zapr`](./Sources/zapr) | The command line: `zapr run` and `zapr doctor` |
-| [`Sources/ZaprHost`](./Sources/ZaprHost) | The tool: reads the build plan, compiles, links, runs the session |
-| [`Sources/ZaprHost/Resources/zapr_runtime.m`](./Sources/ZaprHost/Resources/zapr_runtime.m) | The runtime that zapr puts into the app |
-| [`Examples/Demo`](./Examples/Demo) | A small app with one probe for each kind of change |
-| [`Tests/`](./Tests) | Unit tests, and end-to-end tests that drive the demo app in a simulator |
-| [`docs/`](./docs) | The documentation |
+| [`Sources/zapr`](https://github.com/gravl-ai/zapr/tree/main/Sources/zapr) | The command line: `zapr run` and `zapr doctor` |
+| [`Sources/ZaprHost`](https://github.com/gravl-ai/zapr/tree/main/Sources/ZaprHost) | The tool: reads the build plan, compiles, links, runs the session |
+| [`Sources/ZaprHost/Resources/zapr_runtime.m`](https://github.com/gravl-ai/zapr/blob/main/Sources/ZaprHost/Resources/zapr_runtime.m) | The runtime that zapr puts into the app |
+| [`Examples/Demo`](https://github.com/gravl-ai/zapr/tree/main/Examples/Demo) | A small app with one probe for each kind of change |
+| [`Tests/`](https://github.com/gravl-ai/zapr/tree/main/Tests) | Unit tests, and end-to-end tests that drive the demo app in a simulator |
+| [`docs/`](https://github.com/gravl-ai/zapr/tree/main/docs) | The documentation |
 
-[CONTRIBUTING.md](./CONTRIBUTING.md) says how to run the tests and open a pull request.
+[CONTRIBUTING.md](https://github.com/gravl-ai/zapr/blob/main/CONTRIBUTING.md) says how to run the tests and open a pull request.
 
 ## License
 
-[Apache-2.0](./LICENSE)
+[Apache-2.0](https://github.com/gravl-ai/zapr/blob/main/LICENSE)
