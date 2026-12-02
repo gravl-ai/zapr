@@ -11,7 +11,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write # the release tag
+  contents: write # the GitHub release and its tag
   id-token: write # npm's trusted publishing
 
 concurrency:
@@ -56,8 +56,11 @@ jobs:
           npm install -g npm@^11.5.1
           npm publish
 
-      - name: Tag the release
+      - name: GitHub release
         if: steps.version.outputs.publish == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
-          git tag "v${{ steps.version.outputs.version }}"
-          git push origin "v${{ steps.version.outputs.version }}"
+          gh release create "v$VERSION" --target "$GITHUB_SHA" --title "zapr $VERSION" --generate-notes --latest \
+            --notes "$(printf 'npm install -g @gravl/zapr@%s\n\n**npm:** [@gravl/zapr](https://www.npmjs.com/package/@gravl/zapr/v/%s)' "$VERSION" "$VERSION")"
